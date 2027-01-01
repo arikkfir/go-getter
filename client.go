@@ -316,6 +316,25 @@ func (c *Client) get(ctx context.Context, req *Request, g Getter) (*GetResult, *
 			return nil, &getError{true, err}
 		}
 
+		// The subdirectory component may also name a single file, in which case
+		// only that file is copied into the destination directory.
+		info, err := os.Stat(subDir)
+		if err != nil {
+			return nil, &getError{false, err}
+		}
+		if !info.IsDir() {
+			if req.DisableSymlinks {
+				if err := rejectSymlinks(req.Dst, subDir); err != nil {
+					return nil, &getError{false, err}
+				}
+			}
+			target := filepath.Join(req.realDst, filepath.Base(subDir))
+			if _, err := copyFile(ctx, target, subDir, req.DisableSymlinks, info.Mode(), req.umask()); err != nil {
+				return nil, &getError{false, err}
+			}
+			return &GetResult{target}, nil
+		}
+
 		err = copyDir(ctx, req.realDst, subDir, false, req.DisableSymlinks, req.umask())
 		if err != nil {
 			return nil, &getError{false, err}
@@ -353,4 +372,25 @@ func (c *Client) checkArchive(req *Request) string {
 		}
 	}
 	return archiveV
+}
+
+// rejectSymlinks returns ErrSymlinkCopy if path, which is below root, is a
+// symlink or is reached through one.
+func rejectSymlinks(root, path string) error {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return err
+	}
+	current := root
+	for _, part := range strings.Split(rel, string(os.PathSeparator)) {
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return ErrSymlinkCopy
+		}
+	}
+	return nil
 }
