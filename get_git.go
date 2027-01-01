@@ -155,8 +155,23 @@ func (g *GitGetter) GetFile(dst string, u *url.URL) error {
 
 	// Get the filename, and strip the filename from the URL so we can
 	// just get the repository directly.
-	filename := filepath.Base(u.Path)
-	u.Path = filepath.Dir(u.Path)
+	var filename string
+	if u.Host == "github.com" {
+		// A GitHub repository is always /owner/repo, so the rest is the path
+		// of the file in it.
+		tokens := strings.SplitN(strings.TrimPrefix(u.Path, "/"), "/", 3)
+		if len(tokens) < 3 || tokens[2] == "" {
+			return fmt.Errorf("GitHub file URLs should be github.com/owner/repo/path/to/file")
+		}
+		if containsDotDot(tokens[2]) {
+			return fmt.Errorf("file path contains path traversal out of the repository")
+		}
+		u.Path = "/" + tokens[0] + "/" + tokens[1]
+		filename = tokens[2]
+	} else {
+		filename = filepath.Base(u.Path)
+		u.Path = filepath.Dir(u.Path)
+	}
 
 	// Get the full repository
 	if err := g.Get(td, u); err != nil {
